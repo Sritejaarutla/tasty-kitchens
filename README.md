@@ -1,0 +1,88 @@
+# Tasty Kitchens
+
+A food delivery app: browse kitchens, order, pay, and watch the rider come to you live.
+
+![Tasty Kitchens home page](docs/home.png)
+
+## What it does
+
+- **Kitchens and menus** with search by dish, cuisine or area, and veg filters
+- **Cart and checkout** with cash on delivery or Stripe
+- **Live tracking** over WebSockets, from the kitchen accepting to the rider at your door
+- **Kitchen board** where staff move orders along and mark dishes sold out (press **Demo kitchen** on the sign-in page)
+- **Cancelling** until cooking starts, with automatic card refunds
+
+## Built with
+
+React 19, Redux Toolkit, Vite, Socket.IO. Node, Express 5, MongoDB with Mongoose. Stripe Checkout. JWT sessions. Vitest and Supertest.
+
+## How the interesting parts work
+
+**Prices** are whole paise and always recalculated from the menu in the database. Whatever total a browser sends is ignored.
+
+**One click, one order.** Each checkout carries an id made in the browser, unique per user in the database. A double click or a retry on bad Wi-Fi returns the first order instead of making a second.
+
+**Order steps** change with a single conditional update ("move to cooking *if* it is still accepted"). Two staff tapping at once, or a cancel racing the kitchen, can only have one winner.
+
+**Payments** (`server/src/lib/orders.js`). Stripe's webhook is checked against its signature and may safely arrive twice. If money lands after an order was cancelled, it is refunded. If a refund fails because Stripe is down, it is retried with the same key, so nobody is refunded twice.
+
+**Live updates** go only to the customer who placed the order, and to kitchen staff.
+
+## Run it
+
+You need Node 22 or newer. Nothing else: the demo starts its own temporary database.
+
+```bash
+npm install
+npm run demo
+```
+
+Open http://localhost:4100 and press **Demo customer**. The first run downloads MongoDB (about 100 MB). Data is gone when you stop it.
+
+To keep data, use Docker (`docker compose up --build`), or your own MongoDB:
+
+```bash
+cp .env.example .env     # set MONGODB_URI
+npm run seed
+npm run dev              # http://localhost:5174, reloads as you edit
+```
+
+## Taking card payments (optional)
+
+Without a key, the demo shows a clearly marked pretend payment page. For Stripe, put a test key in `.env` as `STRIPE_SECRET_KEY`, then forward webhooks:
+
+```bash
+stripe listen --forward-to localhost:4100/api/payments/webhook
+```
+
+Copy the `whsec_...` value it prints into `STRIPE_WEBHOOK_SECRET`. Card `4242 4242 4242 4242` pays in test mode.
+
+## Tests
+
+```bash
+npm test
+```
+
+The API tests run against a real MongoDB started just for them. GitHub Actions runs them on every push.
+
+## Put it online
+
+The `Dockerfile` builds one container that serves both the API and the site, so it runs on Render, Railway, Fly.io, Azure App Service or AWS. Set these there:
+
+| Variable | Value |
+| --- | --- |
+| `MONGODB_URI` | A MongoDB Atlas (or other) connection string |
+| `JWT_SECRET` | `openssl rand -hex 32`. The server will not start without it |
+| `TRUST_PROXY` | `1` behind the host's load balancer |
+| `APP_URL` | The site's public address, for Stripe's return links |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Optional. Without them, only cash on delivery is offered |
+
+Leave `DEMO_MODE` unset: it creates accounts with public passwords. Run `npm run seed` once to add the catalogue.
+
+To give someone the kitchen board, set `role: "kitchen"` on their user in MongoDB.
+
+## Good to know
+
+The restaurants are invented and the food is drawn in code. In demo mode a small simulator (`server/src/lib/simulator.js`) plays the kitchen and the rider, and the tracking map is an illustration. A real rider app would send its GPS position to the same update path.
+
+![Tasty Kitchens tracking page](docs/tracking.png)

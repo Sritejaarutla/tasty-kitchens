@@ -1,0 +1,23 @@
+# One command demo: docker compose up --build, then open http://localhost:4100
+services:
+  mongo:
+    image: mongo:7
+    volumes: [mongo:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      retries: 20
+  app:
+    build: .
+    depends_on:
+      mongo: { condition: service_healthy }
+    ports: ["4100:4100"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/tasty_kitchens
+      DEMO_MODE: "true"
+      COOKIE_SECURE: "false"
+volumes:
+  mongo:
