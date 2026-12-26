@@ -4,7 +4,7 @@ import re
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pymongo.errors import DuplicateKeyError
+from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException
 
 log = logging.getLogger("uvicorn.error")
@@ -41,9 +41,10 @@ def add_error_handlers(app: FastAPI):
     async def invalid(_: Request, err: RequestValidationError):
         return reply(400, validation_message(err.errors()[0]))
 
-    @app.exception_handler(DuplicateKeyError)
-    async def duplicate(_: Request, __: DuplicateKeyError):
-        return reply(409, "That already exists")
+    @app.exception_handler(IntegrityError)
+    async def conflict(_: Request, err: IntegrityError):
+        log.warning("Refused by the database: %s", err.orig)
+        return reply(409, "That already exists, or was changed a moment ago. Reload and try again.")
 
     @app.exception_handler(HTTPException)
     async def http_error(_: Request, err: HTTPException):

@@ -2,15 +2,17 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
+from sqlalchemy import select, update
 
 from .auth import Member
-from .db import db, object_id
+from .db import Db, parse_id
 from .errors import ApiError
-from .orders import STEPS, advance, public_order
+from .models import STEPS, Dish, Order, Restaurant
+from .orders import advance, public_order
 
 
 async def staff_only(user: Member):
-    if user["role"] != "kitchen":
+    if user.role != "kitchen":
         raise ApiError(403, "This page is for kitchen staff")
 
 
@@ -27,20 +29,20 @@ class StockBody(BaseModel):
 
 
 @router.get("/orders")
-async def board():
-    orders = db.orders.find({"status": {"$in": STEPS[:-1]}}).sort("createdAt", 1).limit(200)
-    return {"orders": [public_order(o) async for o in orders]}
+async def board(db: Db):
+    orders = await db.scalars(select(Order).where(Order.status.in_(STEPS[:-1])).order_by(Order.created_at).limit(200))
+    return {"orders": [public_order(o) for o in orders]}
 
 
 @router.post("/orders/{order_id}/advance")
-async def move(order_id: str, body: AdvanceBody):
-    return {"order": public_order(await advance(object_id(order_id), body.step))}
+async def move(order_id: str, body: AdvanceBody, db: Db):
+    return {"order": public_order(await advance(db, parse_id(order_id), body.step))}
 
 
 @router.put("/restaurants/{slug}/dishes/{dish_id}", status_code=204)
-async def set_stock(slug: str, dish_id: str, body: StockBody):
-    result = await db.restaurants.update_one(
-        {"slug": slug, "menu._id": object_id(dish_id)}, {"$set": {"menu.$.available": body.available}},
-    )
-    if not result.matched_count:
+async def set_stock(slug: str, dish_id: str, body: StockBody, db: Db):
+    here = select(Restaurant.id).where(Restaurant.slug == slug).scalar_subquery()
+    dish = update(Dish).where(Dish.id == parse_id(dish_id), Dish.restaurant_id == here)
+    if not await db.scalar(dish.values(available=body.available).returning(Dish.id)):
         raise ApiError(404, "We could not find that dish")
+    await db.commit()

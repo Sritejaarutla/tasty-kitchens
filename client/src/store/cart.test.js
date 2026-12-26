@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
 import { addDish, cartCount, cartReducer, cartTotal, emptyCart, keepCart, loadCart, removeOne, startOver } from './cart.js';
 
-const dosa = { restaurant: { slug: 'dosa', name: 'Dosa' }, dish: { _id: 'a', name: 'Masala', price: 9900, veg: true } };
-const pizza = { restaurant: { slug: 'pizza', name: 'Pizza' }, dish: { _id: 'b', name: 'Margherita', price: 32900, veg: true } };
+const dosa = { restaurant: { slug: 'dosa', name: 'Dosa' }, dish: { id: 'a', name: 'Masala', price: 9900, veg: true } };
+const pizza = { restaurant: { slug: 'pizza', name: 'Pizza' }, dish: { id: 'b', name: 'Margherita', price: 32900, veg: true } };
 const run = (...actions) => actions.reduce(cartReducer, emptyCart);
 
 test('adds, counts, totals and empties', () => {

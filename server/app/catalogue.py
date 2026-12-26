@@ -110,15 +110,15 @@ def read(text: str) -> list[dict]:
             places.append({
                 "slug": re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-"),
                 "name": name, "area": area, "cuisines": cuisines.split(", "), "tagline": tagline, "color": color,
-                "minutes": int(minutes), "costForTwo": int(two) * 100, "deliveryFee": int(fee) * 100,
-                "ratingCount": ratings, "ratingSum": round(ratings * (3.9 + (n * 3) % 10 / 10)), "menu": [],
+                "minutes": int(minutes), "cost_for_two": int(two) * 100, "delivery_fee": int(fee) * 100,
+                "rating_count": ratings, "rating_sum": round(ratings * (3.9 + (n * 3) % 10 / 10)), "menu": [],
             })
         else:
             section, rest = line.split(" > ")
             name, price, veg, art, description = rest.split("|")
             places[-1]["menu"].append({
                 "section": section, "name": name, "description": description, "art": art,
-                "price": int(price) * 100, "veg": veg == "v", "available": True,  # paise, so totals are always exact
+                "price": int(price) * 100, "veg": veg == "v",  # paise, so totals are always exact
             })
     return places
 

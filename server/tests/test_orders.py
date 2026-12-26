@@ -2,21 +2,22 @@ import asyncio
 import json
 import socket
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import socketio
 import stripe
 import uvicorn
-from bson import ObjectId
+from sqlalchemy import func, select, update
 
 from app import checkout, orders, simulator
 from app.auth import COOKIE
 from app.config import config
-from app.db import db
+from app.db import now
 from app.main import app
+from app.models import STEPS, Order, Restaurant, User
 
 ADDRESS = {"name": "Asha", "phone": "9876543210", "line": "12, Lake Road", "area": "Madhapur"}
 
@@ -27,15 +28,15 @@ def demo_mode():
 
 
 @pytest.fixture
-async def place():
-    return await db.restaurants.find_one({"slug": "dosa-district"})
+async def place(db):
+    return await db.scalar(select(Restaurant).where(Restaurant.slug == "dosa-district"))
 
 
 @pytest.fixture
 def body(place):
     def make(**changes):
-        items = [{"dish": str(place["menu"][0]["_id"]), "qty": 2}]
-        return {"requestId": str(uuid4()), "restaurant": place["slug"], "method": "cash", "address": ADDRESS, "items": items, **changes}
+        items = [{"dish": str(place.menu[0].id), "qty": 2}]
+        return {"requestId": str(uuid4()), "restaurant": place.slug, "method": "cash", "address": ADDRESS, "items": items, **changes}
 
     return make
 
@@ -51,14 +52,20 @@ def order(body):
 
 
 @pytest.fixture
-async def staff(sign_up):
+async def staff(sign_up, db):
     person = await sign_up()
-    await db.users.update_one({"email": person.user["email"]}, {"$set": {"role": "kitchen"}})
+    await db.execute(update(User).where(User.email == person.user["email"]).values(role="kitchen"))
+    await db.commit()
     return person
 
 
-async def stored(order_id):
-    return await db.orders.find_one({"_id": ObjectId(order_id)})
+@pytest.fixture
+def stored(db):
+    async def read(order_id):
+        await db.rollback()  # see what other sessions saved
+        return await orders.find_order(db, Order.id == UUID(order_id))
+
+    return read
 
 
 async def test_search_finds_places_by_dish_and_says_which_dish_matched(guest):
@@ -69,25 +76,34 @@ async def test_search_finds_places_by_dish_and_says_which_dish_matched(guest):
     assert (await guest.get("/api/restaurants?q=(")).json()["restaurants"] == []
 
 
+async def test_cuisine_filter_and_sorting(guest):
+    assert "Seafood" in (await guest.get("/api/restaurants/cuisines")).json()["cuisines"]
+    seafood = (await guest.get("/api/restaurants?cuisine=Seafood")).json()["restaurants"]
+    assert [r["slug"] for r in seafood] == ["coastal-tally"]
+    minutes = [r["minutes"] for r in (await guest.get("/api/restaurants?sort=fast")).json()["restaurants"]]
+    assert len(minutes) == 10 and minutes == sorted(minutes)
+
+
 async def test_totals_come_from_the_menu_not_from_the_browser(me, order, place):
-    dish = place["menu"][0]
-    placed = (await order(me, items=[{"dish": str(dish["_id"]), "qty": 2, "price": 1}], total=1))["order"]
-    assert placed["subtotal"] == dish["price"] * 2
+    dish = place.menu[0]
+    placed = (await order(me, items=[{"dish": str(dish.id), "qty": 2, "price": 1}], total=1))["order"]
+    assert placed["subtotal"] == dish.price * 2
     assert placed["tax"] == round(placed["subtotal"] * 0.05)
     assert placed["total"] == placed["subtotal"] + placed["tax"] + placed["deliveryFee"]
 
 
-async def test_the_same_checkout_sent_twice_at_once_makes_one_order(me, body):
+async def test_the_same_checkout_sent_twice_at_once_makes_one_order(me, body, db):
     same = body()
     replies = await asyncio.gather(*(me.post("/api/orders", json=same) for _ in range(3)))
     assert {r.status_code for r in replies} == {201}
     assert len({r.json()["order"]["id"] for r in replies}) == 1
-    assert await db.orders.count_documents({"user": ObjectId(me.user["id"])}) == 1
+    mine = select(func.count()).select_from(Order).where(Order.user_id == UUID(me.user["id"]))
+    assert await db.scalar(mine) == 1
 
 
-async def test_refuses_bad_carts_sold_out_dishes_and_other_peoples_orders(guest, sign_up, body, order, place):
+async def test_refuses_bad_carts_sold_out_dishes_and_other_peoples_orders(guest, sign_up, body, order, place, db):
     me, other = await sign_up(), await sign_up()
-    dish = str(place["menu"][0]["_id"])
+    dish = str(place.menu[0].id)
 
     async def status(who, **changes):
         return (await who.post("/api/orders", json=body(**changes))).status_code
@@ -98,15 +114,15 @@ async def test_refuses_bad_carts_sold_out_dishes_and_other_peoples_orders(guest,
     assert await status(me, items=[{"dish": dish, "qty": 15}, {"dish": dish, "qty": 15}]) == 400
     wrong = await me.post("/api/orders", json=body(address={**ADDRESS, "phone": "12345"}))
     assert wrong.json()["error"] == "Enter a 10-digit Indian mobile number"
-    sold_out = {"_id": place["_id"], "menu._id": place["menu"][1]["_id"]}
-    await db.restaurants.update_one(sold_out, {"$set": {"menu.$.available": False}})
-    assert await status(me, items=[{"dish": str(place["menu"][1]["_id"]), "qty": 1}]) == 409
+    place.menu[1].available = False
+    await db.commit()
+    assert await status(me, items=[{"dish": str(place.menu[1].id), "qty": 1}]) == 409
     mine = (await order(me))["order"]["id"]
     assert (await other.get(f"/api/orders/{mine}")).status_code == 404
     assert (await other.post(f"/api/orders/{mine}/cancel")).status_code == 404
 
 
-async def test_only_kitchen_staff_move_orders_and_cancelling_closes_once_cooking_starts(me, staff, order):
+async def test_only_kitchen_staff_move_orders_and_cancelling_closes_once_cooking_starts(me, staff, order, db):
     placed = (await order(me))["order"]["id"]
 
     async def step(who, at):
@@ -120,15 +136,19 @@ async def test_only_kitchen_staff_move_orders_and_cancelling_closes_once_cooking
         assert await step(staff, at) == 200
     done = (await me.get(f"/api/orders/{placed}")).json()["order"]
     assert (done["status"], done["payment"]["status"]) == ("delivered", "paid")
-    before = await db.restaurants.find_one({"slug": "dosa-district"})
+
+    async def ratings():
+        await db.rollback()
+        return (await db.execute(select(Restaurant.rating_count, Restaurant.rating_sum).where(Restaurant.slug == "dosa-district"))).one()
+
+    count, stars = await ratings()
     for value in (2, 5):
         assert (await me.put(f"/api/orders/{placed}/rating", json={"value": value})).status_code == 204
-    after = await db.restaurants.find_one({"slug": "dosa-district"})
-    assert (after["ratingCount"] - before["ratingCount"], after["ratingSum"] - before["ratingSum"]) == (1, 5)
+    assert await ratings() == (count + 1, stars + 5)
 
 
 async def test_kitchen_marks_dishes_sold_out(guest, me, staff, place):
-    url = f"/api/kitchen/restaurants/dosa-district/dishes/{place['menu'][2]['_id']}"
+    url = f"/api/kitchen/restaurants/dosa-district/dishes/{place.menu[2].id}"
     assert (await me.put(url, json={"available": False})).status_code == 403
     assert (await staff.put(url, json={"available": False})).status_code == 204
     menu = (await guest.get("/api/restaurants/dosa-district")).json()["restaurant"]["menu"]
@@ -152,7 +172,7 @@ async def test_pretend_payments_do_not_exist_outside_demo_mode(me, order, body):
     assert (await me.post("/api/orders", json=body(method="card"))).status_code == 400
 
 
-async def test_stripe_webhooks_pay_once_forged_ones_fail_and_late_payments_are_refunded(guest, me, order, monkeypatch):
+async def test_stripe_webhooks_pay_once_forged_ones_fail_and_late_payments_are_refunded(guest, me, order, stored, monkeypatch):
     config.stripe_key, config.stripe_webhook_secret = "sk_test_x", "whsec_test"
     refunds, params = [], []
 
@@ -182,26 +202,28 @@ async def test_stripe_webhooks_pay_once_forged_ones_fail_and_late_payments_are_r
     assert first["payUrl"] == "https://checkout.stripe.com/c/1"
     assert sum(i["quantity"] * i["price_data"]["unit_amount"] for i in params[0]["line_items"]) == first["order"]["total"]
     assert await send(first["order"]["id"], "whsec_wrong") == 400
-    assert (await stored(first["order"]["id"]))["status"] == "awaiting_payment"
+    assert (await stored(first["order"]["id"])).status == "awaiting_payment"
     assert [await send(first["order"]["id"]) for _ in range(2)] == [200, 200]
     paid = await stored(first["order"]["id"])
-    assert (paid["status"], len(paid["timeline"])) == ("placed", 2)
+    assert (paid.status, [e.status for e in paid.events]) == ("placed", ["awaiting_payment", "placed"])
 
     second = (await order(me, method="card"))["order"]["id"]
     assert (await me.post(f"/api/orders/{second}/cancel")).status_code == 200
     assert [await send(second) for _ in range(2)] == [200, 200]
     assert len(refunds) == 1
-    assert (await stored(second))["payment"]["status"] == "refunded"
+    assert (await stored(second)).payment_status == "refunded"
 
 
-async def test_a_refund_that_fails_is_retried_when_the_order_is_opened(me, order, monkeypatch):
-    url = f"/api/orders/{(await order(me, method='card'))['order']['id']}"
-    paid = {"status": "placed", "payment.status": "paid", "payment.intentId": "pi_2"}
-    await db.orders.update_one({"_id": ObjectId(url.split("/")[-1])}, {"$set": paid})
+async def test_a_refund_that_fails_is_retried_when_the_order_is_opened(me, order, db, monkeypatch):
+    placed = (await order(me, method="card"))["order"]["id"]
+    url = f"/api/orders/{placed}"
+    paid = update(Order).where(Order.id == UUID(placed))
+    await db.execute(paid.values(status="placed", payment_status="paid", stripe_intent_id="pi_2"))
+    await db.commit()
     tries = []
 
     async def send_refund(order):
-        tries.append(order["_id"])
+        tries.append(order.id)
         if len(tries) == 1:
             raise stripe.APIConnectionError("Stripe is down")
 
@@ -212,10 +234,11 @@ async def test_a_refund_that_fails_is_retried_when_the_order_is_opened(me, order
     assert len(tries) == 2
 
 
-async def test_returning_from_stripe_confirms_payment_without_a_webhook(me, order, monkeypatch):
+async def test_returning_from_stripe_confirms_payment_without_a_webhook(me, order, db, monkeypatch):
     placed = (await order(me, method="card"))["order"]["id"]
     config.stripe_key = "sk_test_x"
-    await db.orders.update_one({"_id": ObjectId(placed)}, {"$set": {"payment.sessionId": "cs_9"}})
+    await db.execute(update(Order).where(Order.id == UUID(placed)).values(stripe_session_id="cs_9"))
+    await db.commit()
 
     async def paid(_):
         return SimpleNamespace(payment_status="paid", status="complete", payment_intent="pi_9")
@@ -252,7 +275,7 @@ async def test_customers_get_live_updates_for_their_own_order_only(sign_up, orde
         cookie = {"Cookie": f"{COOKIE}={me.cookies[COOKIE]}", "Origin": "https://evil.example"}
         await socketio.AsyncClient().connect(url, headers=cookie)
 
-    await simulator.tick(datetime.now(UTC) + timedelta(minutes=1))
+    await simulator.tick(now() + timedelta(minutes=1))
     await asyncio.sleep(0.3)
     assert (my_updates, their_updates) == (["accepted"], [])
     await mine.disconnect()
@@ -261,9 +284,20 @@ async def test_customers_get_live_updates_for_their_own_order_only(sign_up, orde
     await running
 
 
-async def test_the_simulator_takes_an_order_all_the_way_to_the_door(me, order):
+async def test_the_simulator_takes_an_order_all_the_way_to_the_door(me, order, stored):
     placed = (await order(me))["order"]["id"]
     for minutes in range(1, 30):
-        await simulator.tick(datetime.now(UTC) + timedelta(minutes=minutes))
+        await simulator.tick(now() + timedelta(minutes=minutes))
     done = await stored(placed)
-    assert [t["status"] for t in done["timeline"]] == orders.STEPS
+    assert [e.status for e in done.events] == STEPS
+
+
+async def test_old_bills_keep_their_prices_when_the_menu_changes(me, order, place, stored, db):
+    placed = (await order(me, items=[{"dish": str(place.menu[3].id), "qty": 1}]))["order"]
+    paid, name = placed["items"][0]["price"], placed["items"][0]["name"]
+    place.menu[3].price = paid * 2
+    await db.commit()
+    await db.delete(place.menu[3])
+    await db.commit()
+    bill = await stored(placed["id"])
+    assert (bill.items[0].name, bill.items[0].price, bill.items[0].dish_id) == (name, paid, None)

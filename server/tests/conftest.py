@@ -6,23 +6,34 @@ import itertools
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 
 from app.config import config
-from app.db import db
-from app.main import app, create_indexes
+from app.db import database
+from app.main import app
 from app.seed import seed
 
 numbers = itertools.count(1)
 
 
 @pytest.fixture(scope="session", autouse=True)
-async def database():
-    db.connect(os.environ["MONGODB_URI"])
-    await db.client.drop_database(db.database.name)
-    await create_indexes()
-    await seed()
+async def tables():
+    # Everything in this database is erased, so it is never the one in DATABASE_URL.
+    database.connect(os.environ["TEST_DATABASE_URL"])
+    async with database.engine.begin() as connection:
+        await connection.execute(text("DROP SCHEMA public CASCADE"))
+        await connection.execute(text("CREATE SCHEMA public"))
+    await database.migrate()
+    async with database.session() as session:
+        await seed(session)
     yield
-    await db.close()
+    await database.close()
+
+
+@pytest.fixture
+async def db():
+    async with database.session() as session:
+        yield session
 
 
 def browser() -> AsyncClient:

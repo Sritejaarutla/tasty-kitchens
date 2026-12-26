@@ -2,12 +2,13 @@
 from http.cookies import CookieError, SimpleCookie
 
 import socketio
-from bson import ObjectId
 from socketio.exceptions import ConnectionRefusedError
 
 from .auth import COOKIE, user_from_token
-from .db import db
-from .orders import listeners, public_order
+from .db import database, parse_id
+from .errors import ApiError
+from .models import Order
+from .orders import find_order, listeners, public_order
 
 # Browsers send cookies to any address. By default Socket.IO only accepts pages
 # from this same site, which keeps other sites from listening in.
@@ -24,26 +25,31 @@ def session_cookie(environ: dict) -> str | None:
 
 @sio.event
 async def connect(sid, environ, _auth=None):
-    user = await user_from_token(session_cookie(environ))
+    async with database.session() as db:
+        user = await user_from_token(db, session_cookie(environ))
     if not user:
         raise ConnectionRefusedError("Please sign in first")
-    await sio.save_session(sid, {"user": user["_id"]})
-    if user["role"] == "kitchen":
+    await sio.save_session(sid, {"user": user.id})
+    if user.role == "kitchen":
         await sio.enter_room(sid, "kitchen")
 
 
 @sio.event
 async def follow(sid, order_id=None):
     session = await sio.get_session(sid)
-    valid = isinstance(order_id, str) and ObjectId.is_valid(order_id)
-    order = await db.orders.find_one({"_id": ObjectId(order_id), "user": session["user"]}) if valid else None
+    try:
+        mine = (Order.id == parse_id(str(order_id)), Order.user_id == session["user"])
+    except ApiError:
+        return None
+    async with database.session() as db:
+        order = await find_order(db, *mine)
     if not order:
         return None
-    await sio.enter_room(sid, f"order:{order_id}")
+    await sio.enter_room(sid, f"order:{order.id}")
     return public_order(order)
 
 
-async def send(order: dict):
+async def send(order: Order):
     data = public_order(order)
     await sio.emit("order", data, room=[f"order:{data['id']}", "kitchen"])
 

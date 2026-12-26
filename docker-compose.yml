@@ -1,23 +1,26 @@
 # One command demo: docker compose up --build, then open http://localhost:4100
 services:
-  mongo:
-    image: mongo:7
-    volumes: [mongo:/data/db]
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: tasty_kitchens
+      POSTGRES_PASSWORD: demo # only reachable from the app container
+    volumes: [data:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d tasty_kitchens"]
       interval: 5s
       retries: 20
   app:
     build: .
     depends_on:
-      mongo: { condition: service_healthy }
+      db: { condition: service_healthy }
     ports: ["4100:4100"]
     env_file:
       - path: .env
         required: false
     environment:
-      MONGODB_URI: mongodb://mongo:27017/tasty_kitchens
+      DATABASE_URL: postgresql://postgres:demo@db:5432/tasty_kitchens
       DEMO_MODE: "true"
       COOKIE_SECURE: "false"
 volumes:
-  mongo:
+  data:

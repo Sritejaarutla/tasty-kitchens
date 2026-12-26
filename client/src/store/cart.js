@@ -6,9 +6,9 @@ export const emptyCart = { restaurant: null, items: {}, clash: null };
 
 const add = (state, { restaurant, dish }) => {
   state.restaurant = restaurant;
-  const { _id, name, price, veg } = dish;
-  state.items[_id] ??= { name, price, veg, qty: 0 };
-  state.items[_id].qty = Math.min(state.items[_id].qty + 1, MAX);
+  const { id, name, price, veg } = dish;
+  state.items[id] ??= { name, price, veg, qty: 0 };
+  state.items[id].qty = Math.min(state.items[id].qty + 1, MAX);
 };
 
 const slice = createSlice({

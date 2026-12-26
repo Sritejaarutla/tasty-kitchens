@@ -58,7 +58,7 @@ export function Checkout() {
         <ul className="lines">
           {entries.map(([id, item]) => (
             <li key={id}><Veg veg={item.veg} /><span>{item.name}</span>
-              <Stepper restaurant={cart.restaurant} dish={{ _id: id, ...item }} /><b>{money(item.price * item.qty)}</b></li>
+              <Stepper restaurant={cart.restaurant} dish={{ id, ...item }} /><b>{money(item.price * item.qty)}</b></li>
           ))}
         </ul>
         <dl className="bill">

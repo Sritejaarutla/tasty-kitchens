@@ -1,17 +1,31 @@
 {
   "name": "tasty-kitchens",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
-  "workspaces": ["client"],
-  "engines": { "node": ">=22" },
+  "workspaces": [
+    "client"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "concurrently -k -n server,client \"node scripts/run.mjs -m app --reload\" \"npm run dev -w client\"",
     "demo": "npm run build && node scripts/run.mjs --demo -m app",
     "build": "npm run build -w client",
     "start": "node scripts/run.mjs -m app",
     "seed": "node scripts/run.mjs -m app.seed",
-    "test": "node scripts/run.mjs --temp-mongo -m pytest && npm test -w client"
+    "test": "node scripts/run.mjs --temp-db -m pytest && npm test -w client",
+    "migration": "node scripts/run.mjs -m alembic revision --autogenerate -m"
   },
-  "devDependencies": { "concurrently": "^9.0.0", "mongodb-memory-server": "^12.1.0" }
+  "devDependencies": {
+    "concurrently": "^9.0.0"
+  },
+  "optionalDependencies": {
+    "@embedded-postgres/darwin-arm64": "17.12.0-beta.19",
+    "@embedded-postgres/darwin-x64": "17.12.0-beta.19",
+    "@embedded-postgres/linux-arm64": "17.12.0-beta.19",
+    "@embedded-postgres/linux-x64": "17.12.0-beta.19",
+    "@embedded-postgres/windows-x64": "17.12.0-beta.19"
+  }
 }

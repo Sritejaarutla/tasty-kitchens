@@ -1,8 +1,8 @@
 // Runs a Python command inside server/ with everything it needs, on any system:
-//   node scripts/run.mjs [--demo | --temp-mongo] <python arguments>
+//   node scripts/run.mjs [--demo | --temp-db] <python arguments>
 // Creates server/.venv and installs the requirements the first time, and again
-// whenever they change. --temp-mongo adds a throwaway MongoDB, --demo also turns
-// on demo mode.
+// whenever they change. --demo adds a throwaway PostgreSQL and turns on demo mode,
+// --temp-db gives the tests one of their own.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ const venv = join(server, '.venv');
 const python = process.platform === 'win32' ? join(venv, 'Scripts', 'python.exe') : join(venv, 'bin', 'python');
 
 const args = process.argv.slice(2);
-const mode = ['--demo', '--temp-mongo'].includes(args[0]) ? args.shift() : null;
+const mode = ['--demo', '--temp-db'].includes(args[0]) ? args.shift() : null;
 
 function stop(message) {
   console.error(message);
@@ -46,19 +46,19 @@ if (!existsSync(stamp) || readFileSync(stamp, 'utf8') !== hash) {
 }
 
 const env = { ...process.env };
-let mongo;
+let database;
 if (mode) {
-  const { MongoMemoryServer } = await import('mongodb-memory-server');
-  mongo = await MongoMemoryServer.create();
-  env.MONGODB_URI = mongo.getUri('tasty_kitchens');
-  if (mode === '--demo') env.DEMO_MODE = 'true';
+  const { startPostgres } = await import('./postgres.mjs');
+  database = await startPostgres().catch((err) => stop(err.message));
+  if (mode === '--demo') Object.assign(env, { DATABASE_URL: database.url, DEMO_MODE: 'true' });
+  else env.TEST_DATABASE_URL = database.url;
 }
 
 const child = spawn(python, args, { cwd: server, env, stdio: 'inherit' });
-// Ctrl+C reaches Python by itself. Wait for it to finish before stopping MongoDB.
+// Ctrl+C reaches Python by itself. Wait for it to finish before stopping PostgreSQL.
 process.on('SIGINT', () => {});
 process.on('SIGTERM', () => child.kill('SIGTERM'));
-child.on('exit', async (code) => {
-  await mongo?.stop();
+child.on('exit', (code) => {
+  database?.stop();
   process.exit(code ?? 0);
 });

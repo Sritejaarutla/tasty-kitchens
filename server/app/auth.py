@@ -1,18 +1,21 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
+from uuid import UUID
 
 import bcrypt
 import jwt
-from bson import ObjectId
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import AfterValidator, BaseModel, BeforeValidator, EmailStr, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import config
-from .db import db
+from .db import Db
 from .errors import ApiError
 from .limits import Limiter
-from .users import new_user, public_user
+from .models import User
+from .users import public_user
 
 COOKIE = "tasty_kitchens_session"
 WEEK = timedelta(days=7)
@@ -33,37 +36,38 @@ async def password_matches(password: str, hashed: str | None) -> bool:
     return ok and hashed is not None and len(raw) <= 72
 
 
-def start_session(response: Response, user: dict):
+def start_session(response: Response, user: User):
     expires = datetime.now(UTC) + WEEK
-    claims = {"sub": str(user["_id"]), "v": user.get("tokenVersion", 0), "exp": expires}
+    claims = {"sub": str(user.id), "v": user.token_version, "exp": expires}
     response.set_cookie(
         COOKIE, jwt.encode(claims, config.jwt_secret, "HS256"),
         max_age=int(WEEK.total_seconds()), httponly=True, samesite="lax", secure=config.cookie_secure,
     )
 
 
-async def user_from_token(token: str | None) -> dict | None:
+async def user_from_token(db: AsyncSession, token: str | None) -> User | None:
     if not token:
         return None
     try:
         claims = jwt.decode(token, config.jwt_secret, ["HS256"], options={"require": ["exp", "sub"]})
-    except jwt.InvalidTokenError:
+        user_id = UUID(claims["sub"])
+    except (jwt.InvalidTokenError, ValueError):
         return None
-    return await db.users.find_one({"_id": ObjectId(claims["sub"]), "tokenVersion": claims["v"]}, {"passwordHash": 0})
+    return await db.scalar(select(User).where(User.id == user_id, User.token_version == claims["v"]))
 
 
-async def visitor(request: Request) -> dict | None:
-    return await user_from_token(request.cookies.get(COOKIE))
+async def visitor(request: Request, db: Db) -> User | None:
+    return await user_from_token(db, request.cookies.get(COOKIE))
 
 
-async def member(user: Annotated[dict | None, Depends(visitor)]) -> dict:
+async def member(user: Annotated[User | None, Depends(visitor)]) -> User:
     if not user:
         raise ApiError(401, "Please sign in first")
     return user
 
 
-Visitor = Annotated[dict | None, Depends(visitor)]
-Member = Annotated[dict, Depends(member)]
+Visitor = Annotated[User | None, Depends(visitor)]
+Member = Annotated[User, Depends(member)]
 
 
 def text(low: int, high: int, missing: str):
@@ -108,26 +112,27 @@ attempts = Limiter(20, 15 * 60, "Too many attempts. Try again in 15 minutes.")
 
 
 @router.post("/register", status_code=201)
-async def register(body: RegisterBody, request: Request, response: Response):
+async def register(body: RegisterBody, request: Request, response: Response, db: Db):
     attempts.check(request)
-    if await db.users.find_one({"email": body.email}):
+    if await db.scalar(select(User.id).where(User.email == body.email)):
         attempts.hit(request)
         raise ApiError(409, "An account with this email already exists")
-    user = new_user(body.name, body.email, passwordHash=await asyncio.to_thread(hash_password, body.password))
-    await db.users.insert_one(user)
+    user = User(name=body.name, email=body.email, password_hash=await asyncio.to_thread(hash_password, body.password))
+    db.add(user)
+    await db.commit()
     start_session(response, user)
-    return {"user": public_user(user)}
+    return {"user": await public_user(db, user)}
 
 
 @router.post("/login")
-async def login(body: LoginBody, request: Request, response: Response):
+async def login(body: LoginBody, request: Request, response: Response, db: Db):
     attempts.check(request)
-    user = await db.users.find_one({"email": body.email})
-    if not await password_matches(body.password, user and user.get("passwordHash")):
+    user = await db.scalar(select(User).where(User.email == body.email))
+    if not await password_matches(body.password, user and user.password_hash):
         attempts.hit(request)
         raise ApiError(401, "Email or password is incorrect")
     start_session(response, user)
-    return {"user": public_user(user)}
+    return {"user": await public_user(db, user)}
 
 
 @router.post("/logout", status_code=204)
@@ -136,5 +141,5 @@ async def logout(response: Response):
 
 
 @router.get("/me")
-async def me(user: Visitor):
-    return {"user": public_user(user) if user else None}
+async def me(user: Visitor, db: Db):
+    return {"user": await public_user(db, user) if user else None}

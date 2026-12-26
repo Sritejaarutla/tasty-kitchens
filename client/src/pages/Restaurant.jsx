@@ -38,7 +38,7 @@ export function Restaurant() {
             <h2>{section}</h2>
             <ul>
               {menu.filter((d) => d.section === section).map((dish) => (
-                <li key={dish._id} className={dish.available ? '' : 'sold'}>
+                <li key={dish.id} className={dish.available ? '' : 'sold'}>
                   <Dish art={dish.art} />
                   <div>
                     <h3><Veg veg={dish.veg} />{dish.name}</h3>
@@ -46,7 +46,7 @@ export function Restaurant() {
                     <strong>{money(dish.price)}</strong>
                   </div>
                   {user?.role === 'kitchen' ? (
-                    <button className="btn quiet small" onClick={() => setAvailable({ slug, dish: dish._id, available: !dish.available })}>
+                    <button className="btn quiet small" onClick={() => setAvailable({ slug, dish: dish.id, available: !dish.available })}>
                       {dish.available ? 'Mark sold out' : 'Back in stock'}
                     </button>
                   ) : dish.available

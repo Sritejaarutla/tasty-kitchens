@@ -1,6 +1,9 @@
+from sqlalchemy import update
+
 from app.auth import attempts
 from app.config import config
-from app.db import db
+from app.db import database
+from app.models import User
 
 ACCOUNT = {"name": "Asha", "email": "Asha@Example.com", "password": "password123"}
 
@@ -9,7 +12,7 @@ async def test_register_read_session_log_out_and_back_in(guest):
     created = await guest.post("/api/auth/register", json=ACCOUNT)
     assert created.status_code == 201
     assert created.json()["user"]["email"] == "asha@example.com"
-    assert "passwordHash" not in created.text
+    assert "hash" not in created.text.lower()
     assert "HttpOnly" in created.headers["set-cookie"]
     assert (await guest.post("/api/auth/logout")).status_code == 204
     assert (await guest.get("/api/auth/me")).json()["user"] is None
@@ -17,7 +20,7 @@ async def test_register_read_session_log_out_and_back_in(guest):
     assert (await guest.get("/api/auth/me")).json()["user"]["name"] == "Asha"
 
 
-async def test_refuses_duplicates_weak_and_wrong_passwords_and_operator_injection(guest):
+async def test_refuses_duplicates_weak_and_wrong_passwords_and_wrong_types(guest):
     async def post(path, **changes):
         return await guest.post(f"/api/auth/{path}", json={**ACCOUNT, **changes})
 
@@ -35,7 +38,9 @@ async def test_refuses_duplicates_weak_and_wrong_passwords_and_operator_injectio
 async def test_a_revoked_or_forged_session_stops_working(me, guest):
     guest.cookies.set("tasty_kitchens_session", "eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0.")
     assert (await guest.get("/api/auth/me")).json()["user"] is None
-    await db.users.update_one({"email": me.user["email"]}, {"$inc": {"tokenVersion": 1}})
+    async with database.session() as db:
+        await db.execute(update(User).where(User.email == me.user["email"]).values(token_version=1))
+        await db.commit()
     assert (await me.get("/api/auth/me")).json()["user"] is None
 
 

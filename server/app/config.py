@@ -18,7 +18,7 @@ class Config:
         self.demo = env("DEMO_MODE") == "true"
         self.host = env("HOST") or "127.0.0.1"
         self.port = int(env("PORT") or 4100)
-        self.mongo_uri = env("MONGODB_URI") or "mongodb://127.0.0.1:27017/tasty_kitchens"
+        self.database_url = env("DATABASE_URL") or "postgresql://postgres:postgres@127.0.0.1:5432/tasty_kitchens"
         self.jwt_secret = env("JWT_SECRET") or ""
         # A real deployment must bring its own secret. Demo and development get a
         # random one per start, so there is never a known default to forge tokens with.

@@ -15,10 +15,12 @@ A food delivery app: browse kitchens, order, pay, and watch the rider come to yo
 ## Built with
 
 - **Frontend:** React 19, Redux Toolkit, Vite, Socket.IO.
-- **Backend:** Python, FastAPI, Pydantic, python-socketio, MongoDB (PyMongo's async driver). Stripe Checkout. JWT sessions.
+- **Backend:** Python, FastAPI, Pydantic, python-socketio, PostgreSQL with SQLAlchemy 2 and Alembic migrations. Stripe Checkout. JWT sessions.
 - **Tests:** pytest and Vitest.
 
 ## How the interesting parts work
+
+**The database** (`server/app/models.py`) guards the rules too. It refuses a second order for the same checkout and a bill whose parts do not add up to its total. Order items copy the dish name and price, so changing the menu never rewrites an old bill. Table changes are Alembic migrations that run when the server starts.
 
 **Prices** are whole paise and always recalculated from the menu in the database. Whatever total a browser sends is ignored.
 
@@ -39,14 +41,14 @@ npm install
 npm run demo
 ```
 
-Open http://localhost:4100 and press **Demo customer**. The first run takes a few minutes: it installs the Python packages and downloads MongoDB. Data is gone when you stop it.
+Open http://localhost:4100 and press **Demo customer**. The first run takes a few minutes: it installs the Python packages. Data is gone when you stop it.
 
 FastAPI's interactive API page is at http://localhost:4100/api/docs.
 
-To keep data, use Docker (`docker compose up --build`), or your own MongoDB:
+To keep data, use Docker (`docker compose up --build`), or your own PostgreSQL (create an empty database called `tasty_kitchens` first):
 
 ```bash
-cp .env.example .env     # set MONGODB_URI
+cp .env.example .env     # set DATABASE_URL
 npm run seed
 npm run dev              # http://localhost:5174, reloads as you edit
 ```
@@ -67,7 +69,9 @@ Copy the `whsec_...` value it prints into `STRIPE_WEBHOOK_SECRET`. Card `4242 42
 npm test
 ```
 
-The API tests run against a real MongoDB started just for them. GitHub Actions runs them on every push.
+The API tests run against a real PostgreSQL started just for them. GitHub Actions runs them on Windows and Linux on every push.
+
+After changing `server/app/models.py`, write a migration with `npm run migration -- "what changed"` (needs `DATABASE_URL`).
 
 ## Put it online
 
@@ -75,7 +79,7 @@ The `Dockerfile` builds one container that serves both the API and the site, so 
 
 | Variable | Value |
 | --- | --- |
-| `MONGODB_URI` | A MongoDB Atlas (or other) connection string |
+| `DATABASE_URL` | A PostgreSQL address, from Neon, Supabase, Amazon RDS or your host |
 | `JWT_SECRET` | `python -c "import secrets; print(secrets.token_hex(32))"`. The server will not start without it |
 | `TRUST_PROXY` | `1` behind the host's load balancer |
 | `APP_URL` | The site's public address, for Stripe's return links |
@@ -83,7 +87,7 @@ The `Dockerfile` builds one container that serves both the API and the site, so 
 
 Leave `DEMO_MODE` unset: it creates accounts with public passwords. Run `python -m app.seed` in the container once to add the catalogue.
 
-To give someone the kitchen board, set `role: "kitchen"` on their user in MongoDB.
+To give someone the kitchen board, run `UPDATE users SET role = 'kitchen' WHERE email = '...'`.
 
 ## Good to know
 
