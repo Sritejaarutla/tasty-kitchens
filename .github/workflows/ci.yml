@@ -24,3 +24,13 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: The Windows start file opens the app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          Start-Process cmd -ArgumentList '/c', 'start-windows.bat'
+          while ($true) {
+            try { $page = Invoke-WebRequest http://localhost:4100/; break } catch { Start-Sleep 2 }
+          }
+          if ($page.Content -notmatch '<title>Tasty Kitchens</title>') { exit 1 }
