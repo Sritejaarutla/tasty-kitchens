@@ -14,7 +14,9 @@ A food delivery app: browse kitchens, order, pay, and watch the rider come to yo
 
 ## Built with
 
-React 19, Redux Toolkit, Vite, Socket.IO. Node, Express 5, MongoDB with Mongoose. Stripe Checkout. JWT sessions. Vitest and Supertest.
+- **Frontend:** React 19, Redux Toolkit, Vite, Socket.IO.
+- **Backend:** Python, FastAPI, Pydantic, python-socketio, MongoDB (PyMongo's async driver). Stripe Checkout. JWT sessions.
+- **Tests:** pytest and Vitest.
 
 ## How the interesting parts work
 
@@ -24,20 +26,22 @@ React 19, Redux Toolkit, Vite, Socket.IO. Node, Express 5, MongoDB with Mongoose
 
 **Order steps** change with a single conditional update ("move to cooking *if* it is still accepted"). Two staff tapping at once, or a cancel racing the kitchen, can only have one winner.
 
-**Payments** (`server/src/lib/orders.js`). Stripe's webhook is checked against its signature and may safely arrive twice. If money lands after an order was cancelled, it is refunded. If a refund fails because Stripe is down, it is retried with the same key, so nobody is refunded twice.
+**Payments** (`server/app/orders.py`). Stripe's webhook is checked against its signature and may safely arrive twice. If money lands after an order was cancelled, it is refunded. If a refund fails because Stripe is down, it is retried with the same key, so nobody is refunded twice.
 
 **Live updates** go only to the customer who placed the order, and to kitchen staff.
 
 ## Run it
 
-You need Node 22 or newer. Nothing else: the demo starts its own temporary database.
+You need [Node 22+](https://nodejs.org) and [Python 3.11+](https://www.python.org/downloads/). The demo sets up its own Python environment and temporary database.
 
 ```bash
 npm install
 npm run demo
 ```
 
-Open http://localhost:4100 and press **Demo customer**. The first run downloads MongoDB (about 100 MB). Data is gone when you stop it.
+Open http://localhost:4100 and press **Demo customer**. The first run takes a few minutes: it installs the Python packages and downloads MongoDB. Data is gone when you stop it.
+
+FastAPI's interactive API page is at http://localhost:4100/api/docs.
 
 To keep data, use Docker (`docker compose up --build`), or your own MongoDB:
 
@@ -72,17 +76,17 @@ The `Dockerfile` builds one container that serves both the API and the site, so 
 | Variable | Value |
 | --- | --- |
 | `MONGODB_URI` | A MongoDB Atlas (or other) connection string |
-| `JWT_SECRET` | `openssl rand -hex 32`. The server will not start without it |
+| `JWT_SECRET` | `python -c "import secrets; print(secrets.token_hex(32))"`. The server will not start without it |
 | `TRUST_PROXY` | `1` behind the host's load balancer |
 | `APP_URL` | The site's public address, for Stripe's return links |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Optional. Without them, only cash on delivery is offered |
 
-Leave `DEMO_MODE` unset: it creates accounts with public passwords. Run `npm run seed` once to add the catalogue.
+Leave `DEMO_MODE` unset: it creates accounts with public passwords. Run `python -m app.seed` in the container once to add the catalogue.
 
 To give someone the kitchen board, set `role: "kitchen"` on their user in MongoDB.
 
 ## Good to know
 
-The restaurants are invented and the food is drawn in code. In demo mode a small simulator (`server/src/lib/simulator.js`) plays the kitchen and the rider, and the tracking map is an illustration. A real rider app would send its GPS position to the same update path.
+The restaurants are invented and the food is drawn in code. In demo mode a small simulator (`server/app/simulator.py`) plays the kitchen and the rider, and the tracking map is an illustration. A real rider app would send its GPS position to the same update path.
 
 ![Tasty Kitchens tracking page](docs/tracking.png)

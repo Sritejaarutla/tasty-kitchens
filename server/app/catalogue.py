@@ -1,7 +1,11 @@
-// Every restaurant here is invented.
-// # name | area | cuisines | tagline | colour | minutes | cost for two | delivery fee
-// section > dish | price in rupees | v (veg) or n | drawing | description
-const text = `
+"""Every restaurant here is invented.
+
+# name | area | cuisines | tagline | colour | minutes | cost for two | delivery fee
+section > dish | price in rupees | v (veg) or n | drawing | description
+"""
+import re
+
+TEXT = """
 # Paradise Lane Biryani|Himayatnagar|Biryani, Hyderabadi|Slow-cooked dum biryani, sealed with dough|#f3c14b|32|550|29
 Biryani > Chicken Dum Biryani|289|n|rice|Long-grain rice and marinated chicken, steamed in a sealed pot
 Biryani > Mutton Dum Biryani|379|n|rice|Bone-in mutton, fried onions and saffron
@@ -93,24 +97,30 @@ Toast > Chilli Cheese Toast|95|v|bread|Four slices
 Snacks > Masala Fries|89|v|fries|With lime
 Drinks > Irani Chai|29|v|drink|With one Osmania biscuit
 Drinks > Boost Milkshake|99|v|drink|Malty and cold
-`;
+"""
 
-const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-export const catalogue = [];
-for (const line of text.trim().split('\n')) {
-  if (line.startsWith('# ')) {
-    const [name, area, cuisines, tagline, color, minutes, two, fee] = line.slice(2).split('|');
-    const n = catalogue.length;
-    const ratingCount = 120 + ((n * 83) % 400);
-    catalogue.push({
-      slug: slugify(name), name, area, tagline, color, cuisines: cuisines.split(', '), minutes: +minutes,
-      costForTwo: two * 100, deliveryFee: fee * 100,
-      ratingCount, ratingSum: Math.round(ratingCount * (3.9 + ((n * 3) % 10) / 10)), menu: [],
-    });
-  } else {
-    const [section, rest] = line.split(' > ');
-    const [name, price, veg, art, description] = rest.split('|');
-    catalogue.at(-1).menu.push({ section, name, price: price * 100, veg: veg === 'v', art, description });
-  }
-}
+def read(text: str) -> list[dict]:
+    places: list[dict] = []
+    for line in text.strip().splitlines():
+        if line.startswith("# "):
+            name, area, cuisines, tagline, color, minutes, two, fee = line[2:].split("|")
+            n = len(places)
+            ratings = 120 + (n * 83) % 400
+            places.append({
+                "slug": re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-"),
+                "name": name, "area": area, "cuisines": cuisines.split(", "), "tagline": tagline, "color": color,
+                "minutes": int(minutes), "costForTwo": int(two) * 100, "deliveryFee": int(fee) * 100,
+                "ratingCount": ratings, "ratingSum": round(ratings * (3.9 + (n * 3) % 10 / 10)), "menu": [],
+            })
+        else:
+            section, rest = line.split(" > ")
+            name, price, veg, art, description = rest.split("|")
+            places[-1]["menu"].append({
+                "section": section, "name": name, "description": description, "art": art,
+                "price": int(price) * 100, "veg": veg == "v", "available": True,  # paise, so totals are always exact
+            })
+    return places
+
+
+CATALOGUE = read(TEXT)

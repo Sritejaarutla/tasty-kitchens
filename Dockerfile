@@ -1,21 +1,19 @@
-FROM node:22-slim AS build
+FROM node:22-slim AS client
 WORKDIR /app
 COPY package*.json ./
-COPY server/package.json server/
 COPY client/package.json client/
-RUN npm ci
-COPY . .
+RUN npm ci --ignore-scripts
+COPY client client
 RUN npm run build
 
-FROM node:22-slim
-WORKDIR /app
-ENV NODE_ENV=production
-COPY package*.json ./
-COPY server/package.json server/
-COPY client/package.json client/
-RUN npm ci --omit=dev --workspace server
-COPY server server
-COPY --from=build /app/client/dist client/dist
-USER node
+FROM python:3.13-slim
+WORKDIR /app/server
+ENV APP_ENV=production HOST=0.0.0.0 PYTHONUNBUFFERED=1
+COPY server/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY server .
+COPY --from=client /app/client/dist /app/client/dist
+RUN useradd --no-create-home app
+USER app
 EXPOSE 4100
-CMD ["node", "server/src/server.js"]
+CMD ["python", "-m", "app"]
